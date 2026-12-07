@@ -1,0 +1,1030 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Global Helpers (Phase 3)
+    // ---------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidPermissionsMap(p) {
+      return p is map
+        && p.keys().hasAll([
+          'canViewAllClients',
+          'canEditClients',
+          'canDeleteClients',
+          'canManageFollowUps',
+          'canManageDocuments'
+        ])
+        && p.keys().hasOnly([
+          'canViewAllClients',
+          'canEditClients',
+          'canDeleteClients',
+          'canManageFollowUps',
+          'canManageDocuments'
+        ])
+        && p.canViewAllClients is bool
+        && p.canEditClients is bool
+        && p.canDeleteClients is bool
+        && p.canManageFollowUps is bool
+        && p.canManageDocuments is bool;
+    }
+
+    function isValidNotificationPreferencesMap(p) {
+      return p is map
+        && p.keys().hasAll([
+          'inAppDueToday',
+          'inAppOverdue',
+          'inAppNewAssignedClient',
+          'inAppPendingDocuments',
+          'emailEnabled',
+          'emailDueToday',
+          'emailOverdue',
+          'emailNewAssignedClient',
+          'emailPendingDocuments',
+          'documentReminderAfterDays'
+        ])
+        && p.keys().hasOnly([
+          'inAppDueToday',
+          'inAppOverdue',
+          'inAppNewAssignedClient',
+          'inAppPendingDocuments',
+          'emailEnabled',
+          'emailDueToday',
+          'emailOverdue',
+          'emailNewAssignedClient',
+          'emailPendingDocuments',
+          'documentReminderAfterDays'
+        ])
+        && p.inAppDueToday is bool
+        && p.inAppOverdue is bool
+        && p.inAppNewAssignedClient is bool
+        && p.inAppPendingDocuments is bool
+        && p.emailEnabled is bool
+        && p.emailDueToday is bool
+        && p.emailOverdue is bool
+        && p.emailNewAssignedClient is bool
+        && p.emailPendingDocuments is bool
+        && p.documentReminderAfterDays is int
+        && p.documentReminderAfterDays >= 0
+        && p.documentReminderAfterDays <= 30;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Master Gate Helpers (Organizations -> Members Subcollection)
+    // ---------------------------------------------------------------------------
+    function memberPath(orgId, uid) {
+      return /databases/$(database)/documents/organizations/$(orgId)/members/$(uid);
+    }
+
+    function clientPath(orgId, clientId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/clients/$(clientId);
+    }
+
+    function hasActiveMemberDoc(orgId) {
+      return exists(memberPath(orgId, request.auth.uid))
+        && get(memberPath(orgId, request.auth.uid)).data.active == true
+        && get(memberPath(orgId, request.auth.uid)).data.orgId == orgId;
+    }
+
+    function memberData(orgId) {
+      return get(memberPath(orgId, request.auth.uid)).data;
+    }
+
+    function isOrgOwner(orgId) {
+      return hasActiveMemberDoc(orgId) && memberData(orgId).role == 'Owner';
+    }
+
+    function isOrgAdmin(orgId) {
+      return hasActiveMemberDoc(orgId) && memberData(orgId).role == 'Admin';
+    }
+
+    function isOrgOwnerOrAdmin(orgId) {
+      return hasActiveMemberDoc(orgId)
+        && (memberData(orgId).role == 'Owner' || memberData(orgId).role == 'Admin');
+    }
+
+    function canReadOrgRecordByOwnerField(orgId, docOrgId, assignedUid) {
+      return hasActiveMemberDoc(orgId)
+        && docOrgId == orgId
+        && (
+          memberData(orgId).role == 'Owner'
+          || memberData(orgId).role == 'Admin'
+          || memberData(orgId).permissions.canViewAllClients == true
+          || assignedUid == request.auth.uid
+        );
+    }
+
+    function canCreateOrgClient(orgId, assignedUid) {
+      return hasActiveMemberDoc(orgId)
+        && (
+          memberData(orgId).role == 'Owner'
+          || memberData(orgId).role == 'Admin'
+          || (
+            memberData(orgId).role == 'Consultant'
+            && memberData(orgId).permissions.canEditClients == true
+            && (
+              memberData(orgId).permissions.canViewAllClients == true
+              || assignedUid == request.auth.uid
+            )
+          )
+        );
+    }
+
+    function canManageOrgClient(orgId, existingAssignedUid) {
+      return hasActiveMemberDoc(orgId)
+        && (
+          memberData(orgId).role == 'Owner'
+          || memberData(orgId).role == 'Admin'
+          || (
+            memberData(orgId).role == 'Consultant'
+            && memberData(orgId).permissions.canEditClients == true
+            && (
+              memberData(orgId).permissions.canViewAllClients == true
+              || existingAssignedUid == request.auth.uid
+            )
+          )
+        );
+    }
+
+    function canDeleteOrgClient(orgId, existingAssignedUid) {
+      return hasActiveMemberDoc(orgId)
+        && (
+          memberData(orgId).role == 'Owner'
+          || memberData(orgId).role == 'Admin'
+          || (
+            memberData(orgId).role == 'Consultant'
+            && memberData(orgId).permissions.canDeleteClients == true
+            && (
+              memberData(orgId).permissions.canViewAllClients == true
+              || existingAssignedUid == request.auth.uid
+            )
+          )
+        );
+    }
+
+    function canManageOrgFollowUp(orgId, assignedUid) {
+      return hasActiveMemberDoc(orgId)
+        && (
+          memberData(orgId).role == 'Owner'
+          || memberData(orgId).role == 'Admin'
+          || (
+            memberData(orgId).role == 'Consultant'
+            && memberData(orgId).permissions.canManageFollowUps == true
+            && (
+              memberData(orgId).permissions.canViewAllClients == true
+              || assignedUid == request.auth.uid
+            )
+          )
+        );
+    }
+
+    function canManageOrgDocument(orgId, assignedUid) {
+      return hasActiveMemberDoc(orgId)
+        && (
+          memberData(orgId).role == 'Owner'
+          || memberData(orgId).role == 'Admin'
+          || (
+            memberData(orgId).role == 'Consultant'
+            && memberData(orgId).permissions.canManageDocuments == true
+            && (
+              memberData(orgId).permissions.canViewAllClients == true
+              || assignedUid == request.auth.uid
+            )
+          )
+        );
+    }
+
+    function canLogClientActivity(orgId, assignedUid) {
+      return hasActiveMemberDoc(orgId)
+        && (
+          memberData(orgId).role == 'Owner'
+          || memberData(orgId).role == 'Admin'
+          || (
+            memberData(orgId).role == 'Consultant'
+            && (
+              memberData(orgId).permissions.canEditClients == true
+              || memberData(orgId).permissions.canManageFollowUps == true
+              || memberData(orgId).permissions.canManageDocuments == true
+            )
+            && (
+              memberData(orgId).permissions.canViewAllClients == true
+              || assignedUid == request.auth.uid
+            )
+          )
+        );
+    }
+
+    // ---------------------------------------------------------------------------
+    // Entity Validation Helpers (Pillar 2: Validation Blueprints)
+    // ---------------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'orgId', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'orgId', 'role', 'notificationPreferences', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.orgId is string && data.orgId.size() <= 128
+        && (data.orgId == '' || isValidId(data.orgId))
+        && data.role in ['Owner', 'Admin', 'Consultant', 'Unassigned']
+        && (!('notificationPreferences' in data) || isValidNotificationPreferencesMap(data.notificationPreferences))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'businessEmail', 'businessPhone', 'country', 'timeZone',
+          'logoUrl', 'ownerUid', 'defaultReferenceDate', 'defaultReminderDays',
+          'autoAssignFollowUps', 'emailDigestEnabled', 'serviceTypes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'businessEmail', 'businessPhone', 'country', 'timeZone',
+          'logoUrl', 'ownerUid', 'defaultReferenceDate', 'defaultReminderDays',
+          'autoAssignFollowUps', 'emailDigestEnabled', 'serviceTypes',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.businessEmail is string && data.businessEmail.size() >= 3 && data.businessEmail.size() <= 200
+        && data.businessPhone is string && data.businessPhone.size() <= 40
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 80
+        && data.timeZone is string && data.timeZone.size() >= 2 && data.timeZone.size() <= 80
+        && data.logoUrl is string && data.logoUrl.size() <= 150000
+        && (
+          data.logoUrl == ''
+          || data.logoUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+          || data.logoUrl.matches('^https://[^\\s]+$')
+        )
+        && isValidId(data.ownerUid)
+        && data.defaultReferenceDate is string && data.defaultReferenceDate.size() >= 8 && data.defaultReferenceDate.size() <= 20
+        && data.defaultReminderDays is int && data.defaultReminderDays >= 1 && data.defaultReminderDays <= 30
+        && data.autoAssignFollowUps is bool
+        && data.emailDigestEnabled is bool
+        && data.serviceTypes is list && data.serviceTypes.size() >= 1 && data.serviceTypes.size() <= 20
+        && data.serviceTypes[0] is string && data.serviceTypes[0].size() >= 1 && data.serviceTypes[0].size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrganizationMember(data) {
+      return data.keys().hasAll([
+          'uid', 'orgId', 'name', 'email', 'role', 'jobTitle', 'specialty',
+          'active', 'permissions', 'inviteId', 'invitedByUid', 'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'orgId', 'name', 'email', 'role', 'jobTitle', 'specialty',
+          'active', 'permissions', 'inviteId', 'invitedByUid', 'joinedAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && isValidId(data.orgId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.role in ['Owner', 'Admin', 'Consultant']
+        && data.jobTitle is string && data.jobTitle.size() <= 100
+        && data.specialty is string && data.specialty.size() <= 120
+        && data.active is bool
+        && isValidPermissionsMap(data.permissions)
+        && data.inviteId is string && data.inviteId.size() <= 128
+        && isValidId(data.invitedByUid)
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll([
+          'id', 'orgId', 'orgName', 'email', 'name', 'role', 'jobTitle',
+          'specialty', 'permissions', 'status', 'invitedByUid', 'acceptedUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orgId', 'orgName', 'email', 'name', 'role', 'jobTitle',
+          'specialty', 'permissions', 'status', 'invitedByUid', 'acceptedUid',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orgId)
+        && data.orgName is string && data.orgName.size() >= 2 && data.orgName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.role in ['Admin', 'Consultant']
+        && data.jobTitle is string && data.jobTitle.size() <= 100
+        && data.specialty is string && data.specialty.size() <= 120
+        && isValidPermissionsMap(data.permissions)
+        && data.status in ['pending', 'accepted', 'revoked']
+        && isValidId(data.invitedByUid)
+        && data.acceptedUid is string && data.acceptedUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll([
+          'id', 'orgId', 'fullName', 'email', 'phone', 'serviceType',
+          'assignedConsultant', 'assignedConsultantUid', 'status', 'dateAdded',
+          'targetCountry', 'notes', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orgId', 'fullName', 'email', 'phone', 'serviceType',
+          'assignedConsultant', 'assignedConsultantUid', 'status', 'dateAdded',
+          'targetCountry', 'notes', 'archived', 'archivedAt',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orgId)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 40
+        && data.serviceType is string && data.serviceType.size() >= 1 && data.serviceType.size() <= 80
+        && data.assignedConsultant is string && data.assignedConsultant.size() >= 1 && data.assignedConsultant.size() <= 100
+        && isValidId(data.assignedConsultantUid)
+        && data.status in [
+          'New Lead',
+          'Initial Assessment',
+          'Assessment Positive',
+          'Consultation Scheduled',
+          'Agreement Pending',
+          'Documents Pending',
+          'Documentation in Progress',
+          'Application Submitted',
+          'Awaiting Decision',
+          'Completed',
+          'Rejected / Closed'
+        ]
+        && data.dateAdded is string && data.dateAdded.size() >= 8 && data.dateAdded.size() <= 20
+        && data.targetCountry is string && data.targetCountry.size() >= 2 && data.targetCountry.size() <= 80
+        && data.notes is string && data.notes.size() <= 2000
+        && (!('archived' in data) || data.archived is bool)
+        && (!('archivedAt' in data) || (data.archivedAt is string && data.archivedAt.size() <= 20))
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFollowUp(data) {
+      return data.keys().hasAll([
+          'id', 'orgId', 'clientId', 'title', 'dueDate', 'dueTime', 'type',
+          'assignedTo', 'assignedToUid', 'completed', 'completedAt', 'notes',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orgId', 'clientId', 'title', 'dueDate', 'dueTime', 'type',
+          'assignedTo', 'assignedToUid', 'completed', 'completedAt', 'completedTime',
+          'outcome', 'outcomeNotes', 'nextFollowUpId', 'notes',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orgId)
+        && isValidId(data.clientId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.dueDate is string && data.dueDate.size() >= 8 && data.dueDate.size() <= 20
+        && data.dueTime is string && data.dueTime.size() >= 4 && data.dueTime.size() <= 10
+        && data.type in ['Phone Call', 'Email', 'Video Consultation', 'WhatsApp']
+        && data.assignedTo is string && data.assignedTo.size() >= 1 && data.assignedTo.size() <= 100
+        && isValidId(data.assignedToUid)
+        && data.completed is bool
+        && data.completedAt is string && data.completedAt.size() <= 20
+        && (!('completedTime' in data) || (data.completedTime is string && data.completedTime.size() <= 10))
+        && (!('outcome' in data) || data.outcome in [
+          '',
+          'Connected - Positive',
+          'Connected - Action Required',
+          'Left Voicemail / No Answer',
+          'Reschedule Requested',
+          'Documents Received',
+          'Case Progressed',
+          'No Further Action'
+        ])
+        && (!('outcomeNotes' in data) || (data.outcomeNotes is string && data.outcomeNotes.size() <= 1500))
+        && (!('nextFollowUpId' in data) || (data.nextFollowUpId is string && data.nextFollowUpId.size() <= 128))
+        && data.notes is string && data.notes.size() <= 1500
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentItem(data) {
+      return data.keys().hasAll([
+          'id', 'orgId', 'clientId', 'assignedConsultantUid', 'name', 'status',
+          'updatedAt', 'notes', 'createdByUid', 'createdAt', 'updatedServerAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orgId', 'clientId', 'assignedConsultantUid', 'name', 'status',
+          'updatedAt', 'notes', 'createdByUid', 'createdAt', 'updatedServerAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orgId)
+        && isValidId(data.clientId)
+        && isValidId(data.assignedConsultantUid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
+        && data.status in ['Not Requested', 'Requested', 'Received', 'Under Review', 'Approved', 'Rejected']
+        && data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 20
+        && data.notes is string && data.notes.size() <= 1000
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedServerAt is timestamp;
+    }
+
+    function isValidTemplate(data) {
+      return data.keys().hasAll([
+          'id', 'orgId', 'name', 'category', 'subject', 'body', 'updatedAt',
+          'createdAt', 'updatedServerAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orgId', 'name', 'category', 'subject', 'body', 'updatedAt',
+          'createdAt', 'updatedServerAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orgId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.category in ['Initial Follow-up', 'Document Reminder', 'Consultation Reminder', 'Application Update', 'Custom']
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 200
+        && data.body is string && data.body.size() >= 2 && data.body.size() <= 5000
+        && data.updatedAt is string && data.updatedAt.size() >= 8 && data.updatedAt.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedServerAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'id', 'orgId', 'title', 'description', 'targetSection', 'read',
+          'createdAt', 'createdServerAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orgId', 'title', 'description', 'targetSection', 'read',
+          'recipientUid', 'category', 'entityId', 'dedupeKey', 'orgDate', 'emailStatus',
+          'createdAt', 'createdServerAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orgId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 400
+        && data.targetSection in ['dashboard', 'clients', 'followups', 'documents', 'applications', 'templates', 'reports', 'team', 'settings']
+        && data.read is bool
+        && (!('recipientUid' in data) || isValidId(data.recipientUid))
+        && (!('category' in data) || data.category in ['followup_due_today', 'followup_overdue', 'assigned_client', 'pending_document', 'system'])
+        && (!('entityId' in data) || (data.entityId is string && data.entityId.size() <= 128))
+        && (!('dedupeKey' in data) || (data.dedupeKey is string && data.dedupeKey.size() <= 200))
+        && (!('orgDate' in data) || (data.orgDate is string && data.orgDate.size() <= 20))
+        && (!('emailStatus' in data) || data.emailStatus in ['', 'not_configured', 'sent', 'failed', 'disabled'])
+        && data.createdAt is string && data.createdAt.size() <= 30
+        && data.createdServerAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClientActivity(data) {
+      return data.keys().hasAll([
+          'id', 'orgId', 'clientId', 'actorUid', 'actorName', 'actionType',
+          'summary', 'details', 'createdAt', 'createdServerAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'orgId', 'clientId', 'actorUid', 'actorName', 'actionType',
+          'summary', 'details', 'createdAt', 'createdServerAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.orgId)
+        && isValidId(data.clientId)
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
+        && data.actionType in [
+          'client_created',
+          'client_updated',
+          'stage_changed',
+          'client_archived',
+          'client_restored',
+          'followup_scheduled',
+          'followup_rescheduled',
+          'followup_completed',
+          'document_added',
+          'document_updated'
+        ]
+        && data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 200
+        && data.details is string && data.details.size() <= 500
+        && data.createdAt is string && data.createdAt.size() >= 8 && data.createdAt.size() <= 30
+        && data.createdServerAt is timestamp;
+    }
+
+    // ---------------------------------------------------------------------------
+    // Collection Match Blocks
+    // ---------------------------------------------------------------------------
+
+    // 1. /users/{userId} - strictly self-only PII isolation, atomic org binding
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == userId
+        && incoming().orgId == ''
+        && incoming().role == 'Unassigned'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update displayName and/or notificationPreferences only
+          (
+            incoming().orgId == existing().orgId
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'notificationPreferences', 'updatedAt'])
+          )
+          // Action: Atomically bind unassigned/removed user to newly created or joined organization
+          || (
+            (
+              existing().orgId == ''
+              || !exists(memberPath(existing().orgId, request.auth.uid))
+              || get(memberPath(existing().orgId, request.auth.uid)).data.active == false
+            )
+            && isValidId(incoming().orgId)
+            && incoming().role in ['Owner', 'Admin', 'Consultant']
+            && getAfter(memberPath(incoming().orgId, request.auth.uid)).data.role == incoming().role
+            && getAfter(memberPath(incoming().orgId, request.auth.uid)).data.active == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['orgId', 'role', 'displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 2. /invites/{inviteId} - scoped strictly to recipient email or org Owner/Admin
+    match /invites/{inviteId} {
+      allow get: if isVerifiedUser()
+        && isValidId(inviteId)
+        && (
+          existing().email == authEmailLower()
+          || isOrgOwnerOrAdmin(existing().orgId)
+        );
+      allow list: if isVerifiedUser()
+        && (
+          resource.data.email == authEmailLower()
+          || isOrgOwnerOrAdmin(resource.data.orgId)
+        );
+      allow create: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidInvite(incoming())
+        && incoming().id == inviteId
+        && incoming().invitedByUid == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().acceptedUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/organizations/$(incoming().orgId))
+        && (
+          isOrgOwner(incoming().orgId)
+          || (isOrgAdmin(incoming().orgId) && incoming().role == 'Consultant')
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isValidInvite(incoming())
+        && incoming().id == existing().id
+        && incoming().orgId == existing().orgId
+        && incoming().orgName == existing().orgName
+        && incoming().email == existing().email
+        && incoming().name == existing().name
+        && incoming().role == existing().role
+        && incoming().jobTitle == existing().jobTitle
+        && incoming().specialty == existing().specialty
+        && incoming().permissions == existing().permissions
+        && incoming().invitedByUid == existing().invitedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Accept pending invite atomically alongside member doc creation
+          (
+            existing().status == 'pending'
+            && incoming().status == 'accepted'
+            && incoming().acceptedUid == request.auth.uid
+            && existing().email == authEmailLower()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedUid', 'updatedAt'])
+            && existsAfter(memberPath(existing().orgId, request.auth.uid))
+          )
+          // Action: Revoke pending invite by Owner or Admin
+          || (
+            existing().status == 'pending'
+            && incoming().status == 'revoked'
+            && incoming().acceptedUid == existing().acceptedUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && isOrgOwnerOrAdmin(existing().orgId)
+          )
+        );
+      allow delete: if isVerifiedUser()
+        && isValidId(inviteId)
+        && isOrgOwnerOrAdmin(existing().orgId);
+    }
+
+    // 3. /organizations/{orgId}
+    match /organizations/{orgId} {
+      allow get: if isVerifiedUser() && isValidId(orgId) && hasActiveMemberDoc(orgId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(orgId)
+        && isValidOrganization(incoming())
+        && incoming().id == orgId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(memberPath(orgId, request.auth.uid)).data.role == 'Owner'
+        && getAfter(memberPath(orgId, request.auth.uid)).data.active == true;
+      allow update: if isVerifiedUser()
+        && isValidId(orgId)
+        && isValidOrganization(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isOrgOwnerOrAdmin(orgId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'businessEmail', 'businessPhone', 'country', 'timeZone',
+          'logoUrl', 'defaultReferenceDate', 'defaultReminderDays',
+          'autoAssignFollowUps', 'emailDigestEnabled', 'serviceTypes', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(orgId) && isOrgOwner(orgId);
+
+      // 3a. /organizations/{orgId}/members/{memberUid}
+      match /members/{memberUid} {
+        allow get: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(memberUid)
+          && (request.auth.uid == memberUid || hasActiveMemberDoc(orgId));
+        allow list: if isVerifiedUser()
+          && isValidId(orgId)
+          && resource.data.orgId == orgId
+          && hasActiveMemberDoc(orgId);
+        allow create: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(memberUid)
+          && isValidOrganizationMember(incoming())
+          && request.auth.uid == memberUid
+          && incoming().uid == memberUid
+          && incoming().orgId == orgId
+          && incoming().active == true
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Founding Owner creating a new organization atomically
+            (
+              incoming().role == 'Owner'
+              && incoming().inviteId == ''
+              && incoming().invitedByUid == request.auth.uid
+              && !exists(/databases/$(database)/documents/organizations/$(orgId))
+              && getAfter(/databases/$(database)/documents/organizations/$(orgId)).data.ownerUid == request.auth.uid
+              && incoming().permissions.canViewAllClients == true
+              && incoming().permissions.canEditClients == true
+              && incoming().permissions.canDeleteClients == true
+              && incoming().permissions.canManageFollowUps == true
+              && incoming().permissions.canManageDocuments == true
+            )
+            // Action: Employee accepting a verified pending invite atomically
+            || (
+              isValidId(incoming().inviteId)
+              && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.orgId == orgId
+              && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.status == 'pending'
+              && get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.email == authEmailLower()
+              && incoming().role == get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.role
+              && incoming().role in ['Admin', 'Consultant']
+              && incoming().permissions == get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.permissions
+              && incoming().invitedByUid == get(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.invitedByUid
+              && getAfter(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.status == 'accepted'
+              && getAfter(/databases/$(database)/documents/invites/$(incoming().inviteId)).data.acceptedUid == request.auth.uid
+            )
+          );
+        allow update: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(memberUid)
+          && isValidOrganizationMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().orgId == existing().orgId
+          && incoming().email == existing().email
+          && incoming().inviteId == existing().inviteId
+          && incoming().invitedByUid == existing().invitedByUid
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: Owner managing team member roles, status, and permissions (Owner stays active Owner)
+            (
+              isOrgOwner(orgId)
+              && (
+                (existing().role == 'Owner' && incoming().role == 'Owner' && incoming().active == true)
+                || (existing().role != 'Owner' && incoming().role in ['Admin', 'Consultant'])
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'role', 'jobTitle', 'specialty', 'active', 'permissions', 'updatedAt'
+              ])
+            )
+            // Action: Admin managing Consultants or non-Owner profile/availability (cannot alter Owner or assign roles)
+            || (
+              isOrgAdmin(orgId)
+              && existing().role != 'Owner'
+              && incoming().role == existing().role
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'jobTitle', 'specialty', 'active', 'permissions', 'updatedAt'
+              ])
+            )
+            // Action: Self-updating own display name or specialty only
+            || (
+              request.auth.uid == memberUid
+              && hasActiveMemberDoc(orgId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'jobTitle', 'specialty', 'updatedAt'])
+            )
+          );
+        allow delete: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(memberUid)
+          && isOrgOwner(orgId)
+          && memberUid != request.auth.uid
+          && existing().role != 'Owner';
+      }
+
+      // 3b. /organizations/{orgId}/clients/{clientId}
+      match /clients/{clientId} {
+        allow get: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(clientId)
+          && canReadOrgRecordByOwnerField(orgId, existing().orgId, existing().assignedConsultantUid);
+        allow list: if isVerifiedUser()
+          && isValidId(orgId)
+          && canReadOrgRecordByOwnerField(orgId, resource.data.orgId, resource.data.assignedConsultantUid);
+        allow create: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(clientId)
+          && isValidClient(incoming())
+          && incoming().id == clientId
+          && incoming().orgId == orgId
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && canCreateOrgClient(orgId, incoming().assignedConsultantUid);
+        allow update: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(clientId)
+          && isValidClient(incoming())
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && canManageOrgClient(orgId, existing().assignedConsultantUid)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'fullName', 'email', 'phone', 'serviceType', 'assignedConsultant',
+            'assignedConsultantUid', 'status', 'dateAdded', 'targetCountry', 'notes',
+            'archived', 'archivedAt', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(clientId)
+          && canDeleteOrgClient(orgId, existing().assignedConsultantUid);
+
+        // 3b-i. /organizations/{orgId}/clients/{clientId}/activities/{activityId}
+        match /activities/{activityId} {
+          allow get: if isVerifiedUser()
+            && isValidId(orgId)
+            && isValidId(clientId)
+            && isValidId(activityId)
+            && existing().orgId == orgId
+            && existing().clientId == clientId
+            && canReadOrgRecordByOwnerField(
+              orgId,
+              get(clientPath(orgId, clientId)).data.orgId,
+              get(clientPath(orgId, clientId)).data.assignedConsultantUid
+            );
+          allow list: if isVerifiedUser()
+            && isValidId(orgId)
+            && isValidId(clientId)
+            && resource.data.orgId == orgId
+            && resource.data.clientId == clientId
+            && canReadOrgRecordByOwnerField(
+              orgId,
+              get(clientPath(orgId, clientId)).data.orgId,
+              get(clientPath(orgId, clientId)).data.assignedConsultantUid
+            );
+          allow create: if isVerifiedUser()
+            && isValidId(orgId)
+            && isValidId(clientId)
+            && isValidId(activityId)
+            && isValidClientActivity(incoming())
+            && incoming().id == activityId
+            && incoming().orgId == orgId
+            && incoming().clientId == clientId
+            && incoming().actorUid == request.auth.uid
+            && incoming().createdServerAt == request.time
+            && existsAfter(clientPath(orgId, clientId))
+            && canLogClientActivity(
+              orgId,
+              getAfter(clientPath(orgId, clientId)).data.assignedConsultantUid
+            );
+          allow update: if false;
+          allow delete: if isVerifiedUser()
+            && isValidId(orgId)
+            && isValidId(clientId)
+            && isValidId(activityId)
+            && canDeleteOrgClient(orgId, get(clientPath(orgId, clientId)).data.assignedConsultantUid);
+        }
+      }
+
+      // 3c. /organizations/{orgId}/followUps/{followUpId}
+      match /followUps/{followUpId} {
+        allow get: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(followUpId)
+          && canReadOrgRecordByOwnerField(orgId, existing().orgId, existing().assignedToUid);
+        allow list: if isVerifiedUser()
+          && isValidId(orgId)
+          && canReadOrgRecordByOwnerField(orgId, resource.data.orgId, resource.data.assignedToUid);
+        allow create: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(followUpId)
+          && isValidFollowUp(incoming())
+          && incoming().id == followUpId
+          && incoming().orgId == orgId
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/organizations/$(orgId)/clients/$(incoming().clientId))
+          && canManageOrgFollowUp(orgId, incoming().assignedToUid);
+        allow update: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(followUpId)
+          && isValidFollowUp(incoming())
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && canManageOrgFollowUp(orgId, existing().assignedToUid)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientId', 'title', 'dueDate', 'dueTime', 'type', 'assignedTo',
+            'assignedToUid', 'completed', 'completedAt', 'completedTime',
+            'outcome', 'outcomeNotes', 'nextFollowUpId', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(followUpId)
+          && canManageOrgFollowUp(orgId, existing().assignedToUid);
+      }
+
+      // 3d. /organizations/{orgId}/documents/{docId}
+      match /documents/{docId} {
+        allow get: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(docId)
+          && canReadOrgRecordByOwnerField(orgId, existing().orgId, existing().assignedConsultantUid);
+        allow list: if isVerifiedUser()
+          && isValidId(orgId)
+          && canReadOrgRecordByOwnerField(orgId, resource.data.orgId, resource.data.assignedConsultantUid);
+        allow create: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(docId)
+          && isValidDocumentItem(incoming())
+          && incoming().id == docId
+          && incoming().orgId == orgId
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedServerAt == request.time
+          && existsAfter(/databases/$(database)/documents/organizations/$(orgId)/clients/$(incoming().clientId))
+          && canManageOrgDocument(orgId, incoming().assignedConsultantUid);
+        allow update: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(docId)
+          && isValidDocumentItem(incoming())
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().clientId == existing().clientId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedServerAt == request.time
+          && canManageOrgDocument(orgId, existing().assignedConsultantUid)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'assignedConsultantUid', 'name', 'status', 'updatedAt', 'notes', 'updatedServerAt'
+          ]);
+        allow delete: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(docId)
+          && canManageOrgDocument(orgId, existing().assignedConsultantUid);
+      }
+
+      // 3e. /organizations/{orgId}/templates/{templateId}
+      match /templates/{templateId} {
+        allow get: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(templateId)
+          && hasActiveMemberDoc(orgId)
+          && existing().orgId == orgId;
+        allow list: if isVerifiedUser()
+          && isValidId(orgId)
+          && resource.data.orgId == orgId
+          && hasActiveMemberDoc(orgId);
+        allow create: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(templateId)
+          && isValidTemplate(incoming())
+          && incoming().id == templateId
+          && incoming().orgId == orgId
+          && incoming().createdAt == request.time
+          && incoming().updatedServerAt == request.time
+          && isOrgOwnerOrAdmin(orgId);
+        allow update: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(templateId)
+          && isValidTemplate(incoming())
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedServerAt == request.time
+          && isOrgOwnerOrAdmin(orgId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'subject', 'body', 'updatedAt', 'updatedServerAt'
+          ]);
+        allow delete: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(templateId)
+          && isOrgOwnerOrAdmin(orgId);
+      }
+
+      // 3f. /organizations/{orgId}/notifications/{notifId}
+      match /notifications/{notifId} {
+        allow get: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(notifId)
+          && hasActiveMemberDoc(orgId)
+          && existing().orgId == orgId
+          && (!('recipientUid' in existing()) || existing().recipientUid == request.auth.uid || isOrgOwnerOrAdmin(orgId));
+        allow list: if isVerifiedUser()
+          && isValidId(orgId)
+          && resource.data.orgId == orgId
+          && hasActiveMemberDoc(orgId)
+          && (!('recipientUid' in resource.data) || resource.data.recipientUid == request.auth.uid || isOrgOwnerOrAdmin(orgId));
+        allow create: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(notifId)
+          && isValidNotification(incoming())
+          && incoming().id == notifId
+          && incoming().orgId == orgId
+          && (!('recipientUid' in incoming()) || (
+            exists(memberPath(orgId, incoming().recipientUid))
+            && (
+              incoming().recipientUid == request.auth.uid
+              || canCreateOrgClient(orgId, incoming().recipientUid)
+            )
+          ))
+          && incoming().createdServerAt == request.time
+          && incoming().updatedAt == request.time
+          && hasActiveMemberDoc(orgId);
+        allow update: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(notifId)
+          && isValidNotification(incoming())
+          && incoming().id == existing().id
+          && incoming().orgId == existing().orgId
+          && incoming().title == existing().title
+          && incoming().description == existing().description
+          && incoming().targetSection == existing().targetSection
+          && incoming().createdAt == existing().createdAt
+          && incoming().createdServerAt == existing().createdServerAt
+          && incoming().updatedAt == request.time
+          && hasActiveMemberDoc(orgId)
+          && (!('recipientUid' in existing()) || existing().recipientUid == request.auth.uid || isOrgOwnerOrAdmin(orgId))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'emailStatus', 'updatedAt']);
+        allow delete: if isVerifiedUser()
+          && isValidId(orgId)
+          && isValidId(notifId)
+          && isOrgOwnerOrAdmin(orgId);
+      }
+    }
+  }
+}

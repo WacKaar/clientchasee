@@ -1,0 +1,402 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private authenticated user profile linking a user to at most one active organization workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["Owner", "Admin", "Consultant", "Unassigned"] },
+        "notificationPreferences": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "orgId", "role", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Tenant organization profile, branding logo, and consultancy workspace configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "businessEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "businessPhone": { "type": "string", "maxLength": 40 },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "timeZone": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "logoUrl": { "type": "string", "maxLength": 150000 },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "defaultReferenceDate": { "type": "string", "maxLength": 20 },
+        "defaultReminderDays": { "type": "integer" },
+        "autoAssignFollowUps": { "type": "boolean" },
+        "emailDigestEnabled": { "type": "boolean" },
+        "serviceTypes": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "businessEmail",
+        "businessPhone",
+        "country",
+        "timeZone",
+        "logoUrl",
+        "ownerUid",
+        "defaultReferenceDate",
+        "defaultReminderDays",
+        "autoAssignFollowUps",
+        "emailDigestEnabled",
+        "serviceTypes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OrganizationMember": {
+      "title": "Organization Member",
+      "description": "Team member record inside an organization defining role, active status, and consultant permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["Owner", "Admin", "Consultant"] },
+        "jobTitle": { "type": "string", "maxLength": 100 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "invitedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "orgId",
+        "name",
+        "email",
+        "role",
+        "jobTitle",
+        "specialty",
+        "active",
+        "permissions",
+        "inviteId",
+        "invitedByUid",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "OrganizationInvite": {
+      "title": "Organization Invite",
+      "description": "Invitation for an employee to join a specific organization with a pre-assigned role and permission set.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orgName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["Admin", "Consultant"] },
+        "jobTitle": { "type": "string", "maxLength": 100 },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "permissions": { "type": "object" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "revoked"] },
+        "invitedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "acceptedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "orgName",
+        "email",
+        "name",
+        "role",
+        "jobTitle",
+        "specialty",
+        "permissions",
+        "status",
+        "invitedByUid",
+        "acceptedUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "Organization-scoped client record tracked across migration and education pipeline stages.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "serviceType": { "type": "string", "maxLength": 80 },
+        "assignedConsultant": { "type": "string", "maxLength": 100 },
+        "assignedConsultantUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "New Lead",
+            "Initial Assessment",
+            "Assessment Positive",
+            "Consultation Scheduled",
+            "Agreement Pending",
+            "Documents Pending",
+            "Documentation in Progress",
+            "Application Submitted",
+            "Awaiting Decision",
+            "Completed",
+            "Rejected / Closed"
+          ]
+        },
+        "dateAdded": { "type": "string", "maxLength": 20 },
+        "targetCountry": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "archived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "maxLength": 20 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "fullName",
+        "email",
+        "phone",
+        "serviceType",
+        "assignedConsultant",
+        "assignedConsultantUid",
+        "status",
+        "dateAdded",
+        "targetCountry",
+        "notes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FollowUp": {
+      "title": "Follow-Up Task",
+      "description": "Organization-scoped follow-up task linked to a client and assigned team member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "dueDate": { "type": "string", "maxLength": 20 },
+        "dueTime": { "type": "string", "maxLength": 10 },
+        "type": { "type": "string", "enum": ["Phone Call", "Email", "Video Consultation", "WhatsApp"] },
+        "assignedTo": { "type": "string", "maxLength": 100 },
+        "assignedToUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "completed": { "type": "boolean" },
+        "completedAt": { "type": "string", "maxLength": 20 },
+        "completedTime": { "type": "string", "maxLength": 10 },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "",
+            "Connected - Positive",
+            "Connected - Action Required",
+            "Left Voicemail / No Answer",
+            "Reschedule Requested",
+            "Documents Received",
+            "Case Progressed",
+            "No Further Action"
+          ]
+        },
+        "outcomeNotes": { "type": "string", "maxLength": 1500 },
+        "nextFollowUpId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "clientId",
+        "title",
+        "dueDate",
+        "dueTime",
+        "type",
+        "assignedTo",
+        "assignedToUid",
+        "completed",
+        "completedAt",
+        "notes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DocumentItem": {
+      "title": "Document Checklist Item",
+      "description": "Tracked client document requirement scoped to an organization and client.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "assignedConsultantUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "status": {
+          "type": "string",
+          "enum": ["Not Requested", "Requested", "Received", "Under Review", "Approved", "Rejected"]
+        },
+        "updatedAt": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedServerAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orgId",
+        "clientId",
+        "assignedConsultantUid",
+        "name",
+        "status",
+        "updatedAt",
+        "notes",
+        "createdByUid",
+        "createdAt",
+        "updatedServerAt"
+      ]
+    },
+    "MessageTemplate": {
+      "title": "Message Template",
+      "description": "Reusable client communication template belonging to an organization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": ["Initial Follow-up", "Document Reminder", "Consultation Reminder", "Application Update", "Custom"]
+        },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 5000 },
+        "updatedAt": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedServerAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "name", "category", "subject", "body", "updatedAt", "createdAt", "updatedServerAt"]
+    },
+    "NotificationItem": {
+      "title": "Notification Item",
+      "description": "Organization activity notification item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "targetSection": {
+          "type": "string",
+          "enum": ["dashboard", "clients", "followups", "documents", "applications", "templates", "reports", "team", "settings"]
+        },
+        "read": { "type": "boolean" },
+        "recipientUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "category": {
+          "type": "string",
+          "enum": ["followup_due_today", "followup_overdue", "assigned_client", "pending_document", "system"]
+        },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "dedupeKey": { "type": "string", "maxLength": 200 },
+        "orgDate": { "type": "string", "maxLength": 20 },
+        "emailStatus": {
+          "type": "string",
+          "enum": ["", "not_configured", "sent", "failed", "disabled"]
+        },
+        "createdAt": { "type": "string", "maxLength": 30 },
+        "createdServerAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "title", "description", "targetSection", "read", "createdAt", "createdServerAt", "updatedAt"]
+    },
+    "ClientActivity": {
+      "title": "Client Activity",
+      "description": "Immutable chronological audit log of stage changes, client edits, follow-ups, and document updates for a client.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "orgId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "clientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "client_created",
+            "client_updated",
+            "stage_changed",
+            "client_archived",
+            "client_restored",
+            "followup_scheduled",
+            "followup_rescheduled",
+            "followup_completed",
+            "document_added",
+            "document_updated"
+          ]
+        },
+        "summary": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "minLength": 8, "maxLength": 30 },
+        "createdServerAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orgId", "clientId", "actorUid", "actorName", "actionType", "summary", "details", "createdAt", "createdServerAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Private user account records storing active orgId and role binding."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "OrganizationInvite" },
+      "description": "Pending and historical organization team invitations keyed by inviteId."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "Organization" },
+      "description": "Multi-tenant organization settings, branding, and workspace defaults."
+    },
+    "/organizations/{orgId}/members/{memberUid}": {
+      "schema": { "$ref": "OrganizationMember" },
+      "description": "Authoritative organization membership and RBAC permissions per user."
+    },
+    "/organizations/{orgId}/clients/{clientId}": {
+      "schema": { "$ref": "Client" },
+      "description": "Client records scoped to a single organization."
+    },
+    "/organizations/{orgId}/clients/{clientId}/activities/{activityId}": {
+      "schema": { "$ref": "ClientActivity" },
+      "description": "Immutable activity history entries belonging to a single organization client."
+    },
+    "/organizations/{orgId}/followUps/{followUpId}": {
+      "schema": { "$ref": "FollowUp" },
+      "description": "Client follow-up tasks scoped to a single organization."
+    },
+    "/organizations/{orgId}/documents/{docId}": {
+      "schema": { "$ref": "DocumentItem" },
+      "description": "Client document tracking items scoped to a single organization."
+    },
+    "/organizations/{orgId}/templates/{templateId}": {
+      "schema": { "$ref": "MessageTemplate" },
+      "description": "Reusable message templates scoped to a single organization."
+    },
+    "/organizations/{orgId}/notifications/{notifId}": {
+      "schema": { "$ref": "NotificationItem" },
+      "description": "Workspace activity notifications scoped to a single organization."
+    }
+  }
+}

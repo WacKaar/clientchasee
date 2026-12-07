@@ -1,0 +1,6 @@
+{
+  "name": "ClientChase",
+  "description": "Client management, follow-up tracking, document checklist, and application pipeline platform for immigration and education consultancies.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
